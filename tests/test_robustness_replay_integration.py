@@ -13,10 +13,7 @@ from nirs4all.pipeline.storage.workspace_store import WorkspaceStore  # noqa: E4
 from nirs4all_cluster.runners import nirs4all_run as runner  # noqa: E402
 
 
-@pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
-def test_published_record_bundle_replays_persisted_arrays_without_fit(tmp_path, monkeypatch, engine):
-    from sklearn.cross_decomposition import PLSRegression
-
+def _run_with_handoff(tmp_path, engine):
     dataset = tmp_path / "dataset"
     dataset.mkdir()
     rng = np.random.default_rng(42)
@@ -82,12 +79,23 @@ def test_published_record_bundle_replays_persisted_arrays_without_fit(tmp_path, 
         )
         == 0
     )
+    return workspace, json.loads(result_file.read_text()), X, y
+
+
+@pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
+def test_published_record_bundle_replays_persisted_arrays_without_fit(tmp_path, monkeypatch, engine):
+    from sklearn.cross_decomposition import PLSRegression
+
+    workspace, _, _, _ = _run_with_handoff(tmp_path, engine)
 
     def forbidden_fit(*args, **kwargs):
         raise AssertionError("Cold replay must not fit")
 
     monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
     store = WorkspaceStore(workspace)
+    if not hasattr(store, "array_store"):
+        store.close()
+        pytest.skip("nirs4all 1.11 saves the fit and the inputs itself: see test_handoff_evidence_gives_the_shifted_error")
     folds_replayed = set()
     final_replayed = 0
     try:
@@ -121,3 +129,39 @@ def test_published_record_bundle_replays_persisted_arrays_without_fit(tmp_path, 
         assert folds_replayed == ({"0", "1", "2"} if engine == "legacy" else set())
     finally:
         store.close()
+
+
+def test_handoff_evidence_gives_the_shifted_error(tmp_path):
+    from sklearn.cross_decomposition import PLSRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    workspace, result, X, y = _run_with_handoff(tmp_path, "dag-ml")
+    trace = result["extra"]["robustness_evidence_publication_trace"]
+    outcomes = trace["publication_summary"]["prediction_outcomes"]
+    # nirs4all 1.10.0 gives the same numbers: the final fit, and folds without a saved model.
+    assert len(outcomes) == trace["publication_summary"]["published_prediction_count"] == 17
+    assert trace["missing"] == ["result_metadata.robustness_evidence.predictor_bundle"]
+    assert {outcome["reason"] for outcome in outcomes if outcome["missing"]} == {"native_fold_predictor_not_exportable"}
+    ready = [outcome["prediction_id"] for outcome in outcomes if outcome["status"] == "published"]
+    assert len(ready) == 2
+
+    model = make_pipeline(StandardScaler(), PLSRegression(3)).fit(X[:36], y[:36])
+    expected = [np.sqrt(np.mean((model.predict(X[rows] + 0.5).ravel() - y[rows]) ** 2)) for rows in (slice(0, 36), slice(36, 48))]
+    errors = []
+    with WorkspaceStore(workspace) as store:
+        for prediction_id in ready:
+            if hasattr(store, "array_store"):
+                arrays = store.array_store.load_single(prediction_id, dataset_name="dataset")
+                bundle = arrays["result_metadata"]["robustness_evidence"]["predictor_bundle"]
+                shifted = nirs4all.predict(model=bundle, data={"X": arrays["X"] + 0.5}, engine="dag-ml", verbose=0)
+                errors.append(np.sqrt(np.mean((np.ravel(shifted.y_pred) - np.ravel(arrays["y_true"])) ** 2)))
+            else:
+                report = nirs4all.robustness_from_workspace_prediction(
+                    workspace,
+                    prediction_id,
+                    scenarios=[{"kind": "spectral_offset", "severity": 0.5}],
+                    trust_host_state=True,
+                )
+                errors.append(report.to_dict()["scenarios"][0]["metrics"]["rmse"])
+    np.testing.assert_allclose(sorted(errors), sorted(expected), rtol=1e-6)

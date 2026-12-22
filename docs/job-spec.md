@@ -52,6 +52,11 @@ uploading artifacts, the worker enriches the same trace with
 unloadable datasets, duplicate/missing identity values, missing model bundles, or unprovable row
 alignment keep the required fields under `missing` instead of declaring spectral/OOD replay ready.
 
+A worker with `nirs4all` 1.11 or later runs the task with `retain_inputs=True` instead. The SDK then
+saves the spectra with the run and links them to the final fit, and the trace reports what it saved.
+The SDK does not keep inputs for augmented or reshaped rows. Such a task runs, and its trace names the
+missing fields.
+
 ## Pipeline references (`kind`)
 
 - `path` — a pipeline YAML readable on the worker (shared/worker-local filesystem).

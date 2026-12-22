@@ -36,6 +36,7 @@ import sys
 import time
 import traceback
 import zipfile
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -581,6 +582,63 @@ def _prediction_bundle(
         return None, f"predictor_export_unavailable:{type(exc).__name__}"
 
 
+def _workspace_retains_inputs() -> bool:
+    """Tell whether the SDK keeps the prediction inputs itself (1.11 and later)."""
+    try:
+        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    except ImportError:
+        return False
+    return hasattr(WorkspaceStore, "retained_input_evidence")
+
+
+def _run_retaining_inputs(run: Any, **options: Any) -> Any:
+    """Keep the inputs in the workspace, or run without them when the SDK refuses to keep them."""
+    try:
+        return run(retain_inputs=True, **options)
+    except ValueError as exc:
+        # The SDK refuses these datasets and pipelines before it fits a model.
+        if not str(exc).startswith("retain_inputs "):
+            raise
+        return run(**options)
+
+
+def _retained_robustness_evidence(workspace_path: Path, run_result: Any) -> dict[str, Any]:
+    """Report the inputs and the final fit that the SDK saved with the run."""
+    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+
+    try:
+        with WorkspaceStore.open_readonly(workspace_path) as store:
+            names = {row["prediction_id"]: row["dataset_name"] for row in store.iter_prediction_records(load_arrays=False)}
+            receipts = store.retained_input_evidence(run_result.predictions)
+    except Exception as exc:
+        return {
+            "status": "skipped",
+            "reason": "retained_inputs_unavailable",
+            "error": f"{type(exc).__name__}: {exc}",
+            "published_prediction_count": 0,
+        }
+    outcomes: list[dict[str, Any]] = []
+    for receipt in receipts:
+        missing = ["X" if name == "row_aligned_executable_X_or_spectra" else name for name in receipt["missing"]]
+        outcome: dict[str, Any] = {
+            "prediction_id": receipt["prediction_id"],
+            "dataset_name": names.get(receipt["prediction_id"]),
+            "status": "partial" if missing else "published",
+            "missing": missing,
+        }
+        if "predictor_bundle" in missing:
+            outcome["reason"] = "native_fold_predictor_not_exportable"
+        outcomes.append(outcome)
+    complete = all(not outcome["missing"] for outcome in outcomes)
+    return {
+        "status": "published" if complete else "partial",
+        "reason": None if complete else "incomplete_prediction_evidence",
+        "published_prediction_count": sum("X" not in outcome["missing"] for outcome in outcomes),
+        "prediction_outcomes": outcomes,
+        "workspace_required": True,
+    }
+
+
 def _publish_robustness_evidence_to_workspace(
     *,
     workspace_path: Path,
@@ -588,6 +646,8 @@ def _publish_robustness_evidence_to_workspace(
     model_path: str | None,
     run_result: Any = None,
 ) -> dict[str, Any]:
+    if _workspace_retains_inputs():
+        return _retained_robustness_evidence(workspace_path, run_result)
     dataset_object = _load_replay_dataset_from_spec(dataset_spec)
     if dataset_object is None:
         return {"status": "skipped", "reason": "dataset_unavailable", "published_prediction_count": 0}
@@ -874,7 +934,10 @@ def main(argv: list[str] | None = None) -> int:
         start = time.time()
         # The canonical profile refuses workspace_path (it persists nothing there).
         workspace_kwargs = {} if canonical else {"workspace_path": str(Path(args.workspace))}
-        run_result = nirs4all.run(
+        run = nirs4all.run
+        if robustness_handoff is not None and robustness_handoff.get("requested", True) and _workspace_retains_inputs():
+            run = partial(_run_retaining_inputs, run)
+        run_result = run(
             pipeline=pipeline,
             dataset=dataset,
             **workspace_kwargs,
