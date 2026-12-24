@@ -17,7 +17,7 @@ Provisioning intentionally returns the generated secret once.
 rights, group_ids. Project IDs match `[a-z0-9][a-z0-9_-]{0,62}` excluding Windows
 reserved devices con/prn/aux/nul/com1-9/lpt1-9. Principal IDs match
 `[a-z0-9][a-z0-9._-]{0,127}`. Services match `[a-z][a-z0-9-]{0,31}`. Assigned IDs:
-cluster, arena, datasets, repository. Rights match `<service>.<action>` where
+cluster, arena, datasets, recipes. Rights match `<service>.<action>` where
 action matches `[a-z][a-z0-9_]{0,31}`. Right prefixes must equal services. Rights
 are exact membership: `cluster.admin` alone does not grant `cluster.submit`.
 Roles are owner constants expanded to explicit rights; Cluster admin expands to
