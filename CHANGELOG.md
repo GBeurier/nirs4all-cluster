@@ -12,6 +12,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   uploaded. A task that asks for the evidence now runs with `retain_inputs=True`,
   so its workspace holds a copy of the spectra. Workers with nirs4all 1.10.0
   behave as before.
+- The example job asks for nirs4all `>=1.11,<1.12`. It asked for 0.9, which no worker
+  has now, so the job waited without end.
 
 ## [0.1.5] — 2026-10-07
 

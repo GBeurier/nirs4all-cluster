@@ -84,6 +84,8 @@ def _run_with_handoff(tmp_path, engine):
 
 @pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
 def test_published_record_bundle_replays_persisted_arrays_without_fit(tmp_path, monkeypatch, engine):
+    if hasattr(WorkspaceStore, "retained_input_evidence"):
+        pytest.skip("nirs4all 1.11 saves the fit and the inputs itself: see test_handoff_evidence_gives_the_shifted_error")
     from sklearn.cross_decomposition import PLSRegression
 
     workspace, _, _, _ = _run_with_handoff(tmp_path, engine)
@@ -93,9 +95,6 @@ def test_published_record_bundle_replays_persisted_arrays_without_fit(tmp_path, 
 
     monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
     store = WorkspaceStore(workspace)
-    if not hasattr(store, "array_store"):
-        store.close()
-        pytest.skip("nirs4all 1.11 saves the fit and the inputs itself: see test_handoff_evidence_gives_the_shifted_error")
     folds_replayed = set()
     final_replayed = 0
     try:
