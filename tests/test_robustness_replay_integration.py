@@ -86,6 +86,8 @@ def _run_with_handoff(tmp_path, engine):
 def test_published_record_bundle_replays_persisted_arrays_without_fit(tmp_path, monkeypatch, engine):
     from sklearn.cross_decomposition import PLSRegression
 
+    if engine == "legacy" and tuple(map(int, nirs4all.__version__.split(".")[:2])) >= (1, 11):
+        pytest.skip("nirs4all 1.11 has no legacy engine")
     workspace, _, _, _ = _run_with_handoff(tmp_path, engine)
 
     def forbidden_fit(*args, **kwargs):
