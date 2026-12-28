@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - Workers export and verify Core containers with nirs4all 1.11. Handoff traces list missing spectra because the SDK no longer saves replay inputs.
+- The example job asks for nirs4all `>=1.11,<1.12`. It asked for 0.9, which no worker
+  has now, so the job waited without end.
 
 ## [0.1.5] — 2026-10-07
 

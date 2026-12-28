@@ -86,7 +86,7 @@ package-availability requirement for `nirs4all.run` jobs:
 - If you pin nothing, the server injects a **presence-only** requirement
   (`requirements.packages.nirs4all == ""`): any declared version qualifies, and a
   worker that never declared `nirs4all` is **never** leased the task (fail-closed).
-- Pin a range in `requirements.packages.nirs4all` (e.g. `">=0.9,<0.10"`) to constrain
+- Pin a range in `requirements.packages.nirs4all` (e.g. `">=1.11,<1.12"`) to constrain
   routing to a compatible library — the server preserves your pin, it does not
   overwrite it.
 - Pinning *other* packages (extra fleet capabilities such as `torch`) **composes with**

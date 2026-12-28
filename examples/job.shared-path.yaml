@@ -22,7 +22,7 @@ requirements:
   # version). The server adds a presence requirement for nirs4all automatically;
   # pin a range here when you need one.
   packages:
-    nirs4all: ">=0.9,<0.10"
+    nirs4all: ">=1.11,<1.12"
 outputs:
   export_best_model: true
   keep_task_workspace: false
