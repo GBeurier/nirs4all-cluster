@@ -19,6 +19,5 @@ and permissions. Choose HTTPS for non-loopback clients. The server never consume
 a secret from NIRS4ALL_PROJECT_TOKEN or N4CLUSTER_TOKEN.
 
 Requested export must produce a genuine owner archive or the job fails explicitly.
---no-export-best-model permits an explicit no-export success. Canonical Core T3/T4
-export is pending; the current supported runner profile is nirs4all-python-n4a-1.0.
+--no-export-best-model permits an explicit no-export success. The runner exports nirs4all.n4a.container.v1.
 The unchanged /ui live feed needs a future joint frontend migration.

@@ -81,11 +81,11 @@ def main():
         fixture = root / "tests/fixtures/owner-python-1.0.n4a"
         provenance = {
             k: delivery[k]
-            for k in ["profile", "bundle_format_version", "owner_version", "sha256", "size_bytes", "canonical_core"]
+            for k in ["profile", "container_id", "owner_version", "sha256", "size_bytes", "canonical_core"]
         }
         provenance.update(
             {
-                "producer": "nirs4all.run -> RunResult.export -> owner load_bundle and artifact provider (existing runner)",
+                "producer": "nirs4all.run -> RunResult.export -> inspect_n4a (existing runner)",
                 "dataset": "deterministic synthetic latent spectra; no external corpus or row-level source data",
                 "rights": {
                     "synthetic_inputs": "CC0-1.0",

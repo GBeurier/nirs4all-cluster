@@ -55,12 +55,12 @@ def test_main_retains_export_only_in_evidence(tmp_path, monkeypatch, explicit_ev
     current_export = b"distinct current owner export (transport stub)"
     digest = hashlib.sha256(current_export).hexdigest()
     exported = TaskResult(
-        nirs4all_version="1.4.15",
+        nirs4all_version="1.11.0",
         delivery=ModelDelivery(
             status="exported",
-            profile="nirs4all-python-n4a-1.0",
-            bundle_format_version="1.0",
-            owner_version="1.4.15",
+            profile="nirs4all.n4a.container.v1",
+            container_id="container:probe",
+            owner_version="1.11.0",
             sha256=digest,
             size_bytes=len(current_export),
         ),
@@ -78,7 +78,7 @@ def test_main_retains_export_only_in_evidence(tmp_path, monkeypatch, explicit_ev
             pass
 
         def list_workers(self):
-            return [{"version": {"packages": {"nirs4all": "1.4.15"}}}]
+            return [{"version": {"packages": {"nirs4all": "1.11.0"}}}]
 
         def list_jobs(self):
             return []

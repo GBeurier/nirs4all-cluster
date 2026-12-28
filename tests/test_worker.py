@@ -18,79 +18,6 @@ from nirs4all_cluster.worker.agent import WorkerAgent, _detect_gpu
 from nirs4all_cluster.worker.materialize import _safe_extract, build_runner_spec
 
 
-class _MiniIndexArray:
-    def __init__(self, values):
-        self.values = list(values)
-        self.ndim = 1
-        self.size = len(self.values)
-        self.dtype = types.SimpleNamespace(
-            kind="b"
-            if any(isinstance(value, bool) for value in self.values)
-            else "i"
-            if all(isinstance(value, int) for value in self.values)
-            else "f"
-        )
-
-    def __len__(self):
-        return len(self.values)
-
-    def reshape(self, *_shape):
-        return self
-
-    def min(self):
-        return min(self.values)
-
-    def max(self):
-        return max(self.values)
-
-    def tolist(self):
-        return list(self.values)
-
-
-class _MiniArray:
-    def __init__(self, rows):
-        self.rows = [list(row) for row in rows]
-        self.ndim = 2
-        self.shape = (len(self.rows), len(self.rows[0]) if self.rows else 0)
-
-    def __len__(self):
-        return len(self.rows)
-
-    def __getitem__(self, key):
-        if isinstance(key, _MiniIndexArray):
-            return _MiniArray([self.rows[index] for index in key.values])
-        if isinstance(key, list):
-            return _MiniArray([self.rows[index] for index in key])
-        return self.rows[key]
-
-    def tolist(self):
-        return [list(row) for row in self.rows]
-
-
-def _install_fake_numpy(monkeypatch):
-    module = types.ModuleType("numpy")
-
-    def asarray(value, dtype=None):
-        del dtype
-        if isinstance(value, (_MiniArray, _MiniIndexArray)):
-            return value
-        if isinstance(value, (list, tuple)) and value and isinstance(value[0], (list, tuple)):
-            return _MiniArray(value)
-        if isinstance(value, (list, tuple)):
-            return _MiniIndexArray(value)
-        return value
-
-    module.asarray = asarray
-    module.array = asarray
-    module.ndarray = (_MiniArray, _MiniIndexArray)
-    monkeypatch.setitem(sys.modules, "numpy", module)
-
-
-def _assert_matrix_equal(actual, expected):
-    rows = actual.tolist() if hasattr(actual, "tolist") else actual
-    assert rows == expected
-
-
 def test_detect_gpu_stable_shape():
     info = _detect_gpu()
     assert set(info) == {"cuda", "gpu_count", "gpu_names", "cuda_version", "driver_version"}
@@ -238,10 +165,9 @@ def test_runner_maps_adapter_params_to_isolated_nirs4all_call(tmp_path, monkeypa
         best_score = 0.1
         best_rmse = 0.2
         best_r2 = 0.3
-        best_mae = 0.4
         best_accuracy = None
         num_predictions = 5
-        best = {"model_name": "PLS", "task_type": "regression", "metric": "best_rmse"}
+        best = {"scores": {"test": {"mae": 0.4}}, "model_name": "PLS", "task_type": "regression", "metric": "best_rmse"}
 
         def close(self):
             seen["closed"] = True
@@ -296,6 +222,7 @@ def test_runner_maps_adapter_params_to_isolated_nirs4all_call(tmp_path, monkeypa
     assert seen["closed"] is True
     summary = json.loads(result_file.read_text(encoding="utf-8"))
     assert summary["metrics"]["best_rmse"] == 0.2
+    assert summary["metrics"]["best_mae"] == 0.4
 
 
 def test_runner_records_robustness_handoff_trace_without_synthesizing_arrays(tmp_path, monkeypatch):
@@ -303,10 +230,9 @@ def test_runner_records_robustness_handoff_trace_without_synthesizing_arrays(tmp
         best_score = 0.1
         best_rmse = 0.2
         best_r2 = 0.3
-        best_mae = 0.4
         best_accuracy = None
         num_predictions = 5
-        best = {"model_name": "PLS", "task_type": "regression", "metric": "best_rmse"}
+        best = {"scores": {"test": {"mae": 0.4}}, "model_name": "PLS", "task_type": "regression", "metric": "best_rmse"}
 
         def export(self, path):
             with open(path, "wb") as fh:
@@ -354,225 +280,6 @@ def test_runner_records_robustness_handoff_trace_without_synthesizing_arrays(tmp
     assert "result_metadata.robustness_evidence.predictor_bundle" in trace["missing"]
     assert "prediction_arrays.X" in trace["missing"]
     assert "result_metadata.robustness_evidence.X" in trace["missing"]
-
-
-def test_runner_publishes_row_aligned_robustness_evidence_to_workspace(tmp_path, monkeypatch):
-    _install_fake_numpy(monkeypatch)
-
-    class FakeDataset:
-        def x(self, _selector=None, *, layout="2d"):
-            assert layout == "2d"
-            return [
-                _MiniArray(
-                    [
-                        [10.0, 11.0],
-                        [20.0, 21.0],
-                        [30.0, 31.0],
-                    ]
-                )
-            ]
-
-    class FakeDatasetConfigs:
-        def __init__(self, path):
-            assert path == "/data/corn"
-
-        def get_dataset_at(self, index):
-            assert index == 0
-            return FakeDataset()
-
-    class FakeRows:
-        def iter_rows(self, named=False):
-            assert named is True
-            return iter(
-                [
-                    {
-                        "prediction_id": "pred-a",
-                        "dataset_name": "dataset-a",
-                        "model_name": "PLSRegression",
-                        "fold_id": "final",
-                        "partition": "test",
-                        "metric": "rmse",
-                        "val_score": None,
-                        "task_type": "regression",
-                    }
-                ]
-            )
-
-    class FakeArrayStore:
-        def __init__(self):
-            self.saved = []
-
-        def load_single(self, prediction_id, dataset_name=None):
-            assert prediction_id == "pred-a"
-            assert dataset_name == "dataset-a"
-            return {
-                "y_true": [1.0, 3.0],
-                "y_pred": [1.1, 2.9],
-                "sample_indices": [0, 2],
-            }
-
-        def save_batch(self, records):
-            self.saved.extend(records)
-
-    class FakeWorkspaceStore:
-        def __init__(self, workspace_path):
-            assert workspace_path == tmp_path / "workspace"
-            self.array_store = FakeArrayStore()
-            stores.append(self)
-
-        def query_predictions(self):
-            return FakeRows()
-
-        def close(self):
-            self.closed = True
-
-    data_module = types.ModuleType("nirs4all.data")
-    data_module.DatasetConfigs = FakeDatasetConfigs
-    pipeline_module = types.ModuleType("nirs4all.pipeline")
-    storage_module = types.ModuleType("nirs4all.pipeline.storage")
-    workspace_store_module = types.ModuleType("nirs4all.pipeline.storage.workspace_store")
-    workspace_store_module.WorkspaceStore = FakeWorkspaceStore
-    monkeypatch.setitem(sys.modules, "nirs4all.data", data_module)
-    monkeypatch.setitem(sys.modules, "nirs4all.pipeline", pipeline_module)
-    monkeypatch.setitem(sys.modules, "nirs4all.pipeline.storage", storage_module)
-    monkeypatch.setitem(sys.modules, "nirs4all.pipeline.storage.workspace_store", workspace_store_module)
-
-    stores = []
-    summary = nirs4all_run._publish_robustness_evidence_to_workspace(
-        workspace_path=tmp_path / "workspace",
-        dataset_spec={"mode": "path", "path": "/data/corn"},
-        model_path="/worker/outputs/best_model.n4a",
-    )
-
-    assert summary["status"] == "partial"
-    assert summary["published_prediction_count"] == 1
-    assert summary["prediction_outcomes"][0]["missing"] == ["predictor_bundle"]
-    assert stores[0].closed is True
-    saved = stores[0].array_store.saved[0]
-    _assert_matrix_equal(saved["X"], [[10.0, 11.0], [30.0, 31.0]])
-    evidence = saved["result_metadata"]["robustness_evidence"]
-    assert evidence["X"] == "prediction_arrays.X"
-    assert "predictor_bundle" not in evidence
-    assert evidence["publication"]["reason"] == "prediction_model_identity_unavailable"
-
-    trace = nirs4all_run._robustness_handoff_trace(
-        _native_payload()["manifest"]["robustnessEvidencePublicationHandoff"],
-        {"model": "/worker/outputs/best_model.n4a"},
-        summary,
-    )
-    assert trace["status"] == "received_needs_array_publication"
-    assert trace["missing"] == ["result_metadata.robustness_evidence.predictor_bundle"]
-    assert trace["published"]["prediction_arrays.X"] == "task_workspace_prediction_arrays"
-
-
-def test_runner_publishes_robustness_evidence_by_relation_manifest_identity(tmp_path, monkeypatch):
-    _install_fake_numpy(monkeypatch)
-
-    class FakeMetadata:
-        columns = ["sample_id"]
-
-        def get_column(self, column):
-            assert column == "sample_id"
-            return types.SimpleNamespace(to_list=lambda: ["s0", "s1", "s2"])
-
-    class FakeDataset:
-        def x(self, _selector=None, *, layout="2d"):
-            assert layout == "2d"
-            return [
-                _MiniArray(
-                    [
-                        [10.0, 11.0],
-                        [20.0, 21.0],
-                        [30.0, 31.0],
-                    ]
-                )
-            ]
-
-        def metadata(self):
-            return FakeMetadata()
-
-    class FakeDatasetConfigs:
-        def __init__(self, path):
-            assert path == "/data/corn"
-
-        def get_dataset_at(self, index):
-            assert index == 0
-            return FakeDataset()
-
-    class FakeRows:
-        def iter_rows(self, named=False):
-            assert named is True
-            return iter(
-                [
-                    {
-                        "prediction_id": "pred-relation",
-                        "dataset_name": "dataset-a",
-                        "model_name": "PLSRegression",
-                        "fold_id": "final",
-                        "partition": "test",
-                        "metric": "rmse",
-                        "val_score": None,
-                        "task_type": "regression",
-                    }
-                ]
-            )
-
-    class FakeArrayStore:
-        def __init__(self):
-            self.saved = []
-
-        def load_single(self, prediction_id, dataset_name=None):
-            assert prediction_id == "pred-relation"
-            assert dataset_name == "dataset-a"
-            return {
-                "y_true": [3.0, 1.0],
-                "y_pred": [2.9, 1.1],
-                "result_metadata": {
-                    "relation_replay_manifest": {
-                        "materialization_manifest": {
-                            "sample_ids": ["s2", "s0"],
-                        },
-                    },
-                },
-            }
-
-        def save_batch(self, records):
-            self.saved.extend(records)
-
-    class FakeWorkspaceStore:
-        def __init__(self, workspace_path):
-            assert workspace_path == tmp_path / "workspace"
-            self.array_store = FakeArrayStore()
-            stores.append(self)
-
-        def query_predictions(self):
-            return FakeRows()
-
-        def close(self):
-            pass
-
-    data_module = types.ModuleType("nirs4all.data")
-    data_module.DatasetConfigs = FakeDatasetConfigs
-    pipeline_module = types.ModuleType("nirs4all.pipeline")
-    storage_module = types.ModuleType("nirs4all.pipeline.storage")
-    workspace_store_module = types.ModuleType("nirs4all.pipeline.storage.workspace_store")
-    workspace_store_module.WorkspaceStore = FakeWorkspaceStore
-    monkeypatch.setitem(sys.modules, "nirs4all.data", data_module)
-    monkeypatch.setitem(sys.modules, "nirs4all.pipeline", pipeline_module)
-    monkeypatch.setitem(sys.modules, "nirs4all.pipeline.storage", storage_module)
-    monkeypatch.setitem(sys.modules, "nirs4all.pipeline.storage.workspace_store", workspace_store_module)
-
-    stores = []
-    summary = nirs4all_run._publish_robustness_evidence_to_workspace(
-        workspace_path=tmp_path / "workspace",
-        dataset_spec={"mode": "path", "path": "/data/corn"},
-        model_path="/worker/outputs/best_model.n4a",
-    )
-
-    assert summary["status"] == "partial"
-    saved = stores[0].array_store.saved[0]
-    _assert_matrix_equal(saved["X"], [[30.0, 31.0], [10.0, 11.0]])
-    assert saved["result_metadata"]["robustness_evidence"]["publisher"] == "nirs4all-cluster.runner"
 
 
 def test_worker_enriches_robustness_trace_with_uploaded_artifact_ids():

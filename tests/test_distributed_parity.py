@@ -419,11 +419,11 @@ class _RunResult:
         self.best_score = metrics["best_score"]
         self.best_rmse = metrics["best_rmse"]
         self.best_r2 = metrics["best_r2"]
-        self.best_mae = metrics["best_mae"]
         self.best_accuracy = metrics["best_accuracy"]
         self.num_predictions = counts["num_predictions"]
         self.extra = extra
         self.best = {
+            "scores": {"test": {"mae": metrics["best_mae"]}},
             "model_name": f"FakeDAGPLS:{extra['dag_trace']['terminal']}",
             "task_type": "regression",
             "metric": "best_rmse",

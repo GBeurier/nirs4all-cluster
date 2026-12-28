@@ -249,24 +249,27 @@ import nirs4all
 import nirs4all_core
 
 mode, archive, record, partition, library, out = sys.argv[1:7]
-data = {"record": record, "partition": partition}
-archive_bytes = open(archive, "rb").read()
 if mode == "corrupt":
-    nirs4all.predict(model=archive, data=data, engine="native", methods_library_path=library)
+    nirs4all_core.open_n4a_file(archive)
     raise SystemExit("a corrupted container was not refused")
 library_sha256 = hashlib.sha256(open(library, "rb").read()).hexdigest()
 view_before = nirs4all.inspect_n4a(archive)
-external = nirs4all.predict(model=archive, data=data, engine="native", methods_library_path=library)
-stored = nirs4all_core.predict_n4a_native(
-    archive_bytes, record=None, entrypoint="predict", source_id=view_before["training"]["source_id"],
-    partition=partition, request_id="request:cluster-test." + uuid.uuid4().hex, run_id="run:cluster-test." + uuid.uuid4().hex,
-    methods_library_path=library, methods_library_sha256=library_sha256, require_training_schema=True,
-)
+archive_bytes = open(archive, "rb").read()
+
+def predict(record, entrypoint):
+    return nirs4all_core.predict_n4a_native(
+        archive_bytes, record=record, entrypoint=entrypoint, source_id=view_before["training"]["source_id"],
+        partition=partition, request_id="request:cluster-test." + uuid.uuid4().hex, run_id="run:cluster-test." + uuid.uuid4().hex,
+        methods_library_path=library, methods_library_sha256=library_sha256, require_training_schema=True,
+    )
+
+external = predict(open(record, "rb").read(), "predict-external")
+stored = predict(None, "predict")
 view_after = nirs4all.inspect_n4a(archive)
 json.dump({
     "archive_sha256_after": hashlib.sha256(open(archive, "rb").read()).hexdigest(),
     "view_before": view_before, "view_after": view_after,
-    "external": {"y_pred": external.y_pred.tolist(), "sample_ids": external.sample_ids, "metadata": external.metadata},
+    "external": external,
     "stored": stored,
 }, open(out, "w"))
 """
@@ -343,19 +346,11 @@ def test_canonical_n4a_fit_export_download_predict(tmp_path, monkeypatch):
     the sealed training outcome. Axes are checked against Core's own stored-vs-external replay and output
     binding, not against an independent reference; that remains for the cohort reference data.
     """
-    import importlib
-
     names = ("N4A_CANONICAL_RECIPE", "N4A_CANONICAL_RECORD", "N4A_CANONICAL_SOURCE_ID", "N4A_CANONICAL_PARTITION", "N4M_LIBRARY_PATH")
     if not all(os.environ.get(name) for name in names):
         pytest.skip("canonical cohort inputs not provided")
     recipe, record, source_id, partition, library = (os.environ[name] for name in names)
-    try:
-        core = importlib.import_module("nirs4all_core")
-    except ImportError:
-        pytest.skip("nirs4all_core is not installed")
-    if not all(callable(getattr(core, name, None)) for name in ("produce_n4a_native", "inspect_n4a_bytes", "predict_n4a_native")):
-        pytest.skip("installed nirs4all_core has no canonical .n4a bridge")
-    from nirs4all.api.native_n4a import CANONICAL_N4A_NATIVE_PROFILE
+    from nirs4all_cluster.runners.nirs4all_run import CANONICAL_N4A_NATIVE_PROFILE
 
     record_bytes = Path(record).read_bytes()
 
@@ -407,7 +402,7 @@ def test_canonical_n4a_fit_export_download_predict(tmp_path, monkeypatch):
     child_calls = _probe_calls(worker_log)
     produced = [c for c in child_calls if c["function"] == "produce_n4a_native"]
     assert [c["phase"] for c in produced] == ["start", "returned"], child_calls
-    assert produced[0]["run_id"].startswith("run:nirs4all.native_n4a."), "produce was not called through the SDK bridge"
+    assert produced[0]["run_id"].startswith("run:cluster."), "produce was not called by the runner"
     assert {c["function"] for c in child_calls} == {"produce_n4a_native"}, child_calls
 
     # --- Fresh cohort-interpreter process on the downloaded bytes.
@@ -458,8 +453,8 @@ def test_canonical_n4a_fit_export_download_predict(tmp_path, monkeypatch):
     model_id = next(a["id"] for a in manifest["artifacts"] if a["kind"] == "model")
     assert hashlib.sha256(record_bytes).hexdigest() in {m["sha256"] for m in manifest["members"]}  # embedded training record
 
-    # --- Real replay: phase, owner bindings and axes, external (SDK) versus stored (Core facade).
-    external, stored = fresh["external"]["metadata"], fresh["stored"]
+    # --- Real replay: phase, owner bindings and axes, external versus stored.
+    external, stored = fresh["external"], fresh["stored"]
     sources = {"external": (external["replay"], external["receipt"], "predict-external"), "stored": (stored["replay"], stored["receipt"], "predict")}
     blocks = {}
     for label, (replay, receipt, entrypoint) in sources.items():
@@ -480,9 +475,7 @@ def test_canonical_n4a_fit_export_download_predict(tmp_path, monkeypatch):
     # The embedded training record replays the same partition with identical signed blocks.
     assert blocks["stored"] == block and stored["receipt"]["io_content_identity"] == external["receipt"]["io_content_identity"]
 
-    # --- Row order. Core's block is ordered by sample id, NOT by record row; Core separately returns the
-    # physical source/partition order, which the SDK must apply to y_pred. The record is read here only as an
-    # independent oracle (the SDK never parses it).
+    # Core returns physical row order separately from the signed prediction block.
     document = json.loads(record_bytes)
     dataset = document["dataset"]
     record_ids = [i for i, part in zip(dataset["sample_ids"], dataset["partitions"]["values"], strict=True) if part == partition]
@@ -490,11 +483,8 @@ def test_canonical_n4a_fit_export_download_predict(tmp_path, monkeypatch):
     owner_ids = fresh["external"]["sample_ids"]
     assert owner_ids == record_ids == external["sample_ids"] == stored["sample_ids"]
     assert sorted(owner_ids) == sorted(block["sample_ids"])  # the same set as the signed block, nothing extra or missing
-    y_pred = fresh["external"]["y_pred"]
-    block_row = {sample_id: row for row, sample_id in enumerate(block["sample_ids"])}
-    assert len(y_pred) == len(owner_ids)
-    for row, sample_id in enumerate(owner_ids):  # positional prediction == the signed block row of the SAME sample id
-        assert y_pred[row] == block["values"][block_row[sample_id]]
+    by_id = dict(zip(block["sample_ids"], block["values"], strict=True))
+    y_pred = [by_id[name] for name in owner_ids]
     assert dataset["target_names"] == target_names
     record_row = {sample_id: row for row, sample_id in enumerate(dataset["sample_ids"])}
     y_true = [dataset["y"]["values"][record_row[sample_id]] for sample_id in owner_ids]  # record order, by id
@@ -515,7 +505,8 @@ def test_canonical_n4a_fit_export_download_predict(tmp_path, monkeypatch):
     permuted = json.loads(rotated_out.read_text())["external"]
     assert not [c for c in _probe_calls(rotated_log) if c["function"] == "produce_n4a_native"]
     assert permuted["sample_ids"] == rotated_ids != owner_ids and sorted(permuted["sample_ids"]) == sorted(owner_ids)
-    assert dict(zip(permuted["sample_ids"], map(tuple, permuted["y_pred"]), strict=True)) == dict(zip(owner_ids, map(tuple, y_pred), strict=True))
+    rotated_block = permuted["replay"]["outputs"][0]["predictions"][0]
+    assert dict(zip(rotated_block["sample_ids"], rotated_block["values"], strict=True)) == by_id
 
     # --- A corrupted payload is a Core refusal: no output, no fallback, no replay, no training.
     members = sorted((m for m in manifest["members"] if m["path"] != "manifest.json"), key=lambda m: m["byte_length"])

@@ -49,7 +49,7 @@ NIRS4ALL_PROJECT_TOKEN. Unmarked old state is refused without opening SQLite.
 
 Workers need allowed shared input roots and one OS identity per project provider.
 Requested export uses real owner APIs; missing/unsupported exports fail explicitly.
-The supported profile is `nirs4all-python-n4a-1.0`; canonical Core T3/T4 is pending.
+Workers use nirs4all 1.11 and export `nirs4all.n4a.container.v1`.
 The unchanged dashboard live feed awaits a joint frontend migration.
 
 ## Architecture

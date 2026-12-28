@@ -39,23 +39,9 @@ explicit relation materialization identity). This is a materialization contract 
 runners, not proof that replay evidence already exists or that a robustness report has been
 computed.
 
-The worker materializer passes this native payload into the subprocess runner spec. If the
-handoff is present, the `nirs4all.run` subprocess attempts a local workspace publication after
-model export: it reloads path-backed datasets through `DatasetConfigs`, opens the isolated task
-`WorkspaceStore`, selects row-aligned `X` by stored `sample_indices`, full-dataset row count, or
-explicit identity columns in `sample_metadata` /
-`result_metadata.relation_replay_manifest.materialization_manifest` /
-`result_metadata.relation_materialization_manifest`, then upserts `prediction_arrays.X` and
-`result_metadata.robustness_evidence.{X,predictor_bundle,publisher}`. After
-uploading artifacts, the worker enriches the same trace with
-`published_artifacts.predictor_bundle`. The trace remains fail-closed: non-path datasets,
-unloadable datasets, duplicate/missing identity values, missing model bundles, or unprovable row
-alignment keep the required fields under `missing` instead of declaring spectral/OOD replay ready.
-
-A worker with `nirs4all` 1.11 or later runs the task with `retain_inputs=True` instead. The SDK then
-saves the spectra with the run and links them to the final fit, and the trace reports what it saved.
-The SDK does not keep inputs for augmented or reshaped rows. Such a task runs, and its trace names the
-missing fields.
+The worker passes the handoff to the runner. The SDK does not save row-aligned spectra
+for replay. The trace lists all requested fields under `missing` with the reason
+`retained_inputs_unavailable`.
 
 ## Pipeline references (`kind`)
 
@@ -74,7 +60,7 @@ missing fields.
 ## Canonical Core `.n4a` jobs (explicit, opt-in)
 
 A job whose `params` carry `engine: native`, `native_profile: nirs4all.n4a.container.v1`
-and `source_id` (plus an optional `methods_library_path`) asks the SDK for a canonical
+and `source_id` (plus an optional `methods_library_path`) asks the runner for a canonical
 Core container. The pipeline must be a native recipe (`steps` and `candidates`, JSON or
 YAML) and the dataset an IO record file readable on the worker. Core's producer is the
 single fit; the runner exports the exact sealed bytes and reports a `delivery` with
@@ -88,8 +74,8 @@ single fit; the runner exports the exact sealed bytes and reports a `delivery` w
 provider. The server does not verify it, and it implies no host-model support. The profile
 writes no task workspace, so `keep_task_workspace` and a robustness evidence handoff are
 refused by the runner, and `random_state`, tuning, calibration, sessions and
-`workspace_path` are refused by the SDK. Default jobs are unchanged and keep reporting
-`nirs4all-python-n4a-1.0` with `canonical_core: false`.
+`workspace_path` are refused by the runner. Default jobs report
+`nirs4all.n4a.container.v1` with `canonical_core: false`.
 
 ## Runtime requirement & mixed fleets
 

@@ -44,14 +44,13 @@ Terminal event names and best_model links are server-owned. Result refs must be
 uploaded under that worker's current attempt and role. Earlier attempts cannot
 become the final model; model links are exposed only after accepted success.
 
-The runner calls the real run_result.export and the owner's load_bundle API for
-archive metadata/version and supported source-capture checks. It records
-nirs4all-python-n4a-1.0, bundle_format_version, owner version, SHA256 and byte size.
+The runner uses run_result.export and nirs4all.inspect_n4a. It records
+the container ID, profile, owner identities, owner version, SHA256 and byte size.
 Requested export refusal/missing/invalid archive is non-retriable failure.
 export_best_model=false reports not_requested. Default jobs always report
 canonical_core=false.
 
-The only path that reports canonical_core=true is an explicit SDK job with
+The only path that reports canonical_core=true is an explicit native job with
 engine="native" and native_profile="nirs4all.n4a.container.v1". Core's single
 native fit seals the container; the runner exports those exact bytes, requires the
 file SHA-256 and size to equal Core's sealed receipt, and reports the container
@@ -62,7 +61,7 @@ a trusted provider": the server does not verify it, parse the archive or infer
 scientific validity, and it implies no host-model, Python-estimator or general
 feature parity. This profile writes no task workspace, so the default isolated
 task-workspace semantics are not honored: the runner refuses keep_task_workspace
-and a robustness evidence handoff for it, and the SDK refuses workspace_path,
+and a robustness evidence handoff for it, and the runner refuses workspace_path,
 random_state, tuning, calibration and sessions rather than ignoring them.
 The route also needs a Core, Methods and IO cohort that provides the canonical
 producer; until then it fails closed with no bundle or interim V2 fallback.

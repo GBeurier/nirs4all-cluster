@@ -173,8 +173,8 @@ def test_same_agent_overlap_keeps_attempt2(tmp_path, monkeypatch):
                 "produced": {"model": str(model)},
                 "delivery": {
                     "status": "exported",
-                    "profile": "nirs4all-python-n4a-1.0",
-                    "bundle_format_version": "1.0",
+                    "profile": "nirs4all.n4a.container.v1",
+                    "container_id": "container:test",
                     "owner_version": "1.4.15",
                     "sha256": hashlib.sha256(data).hexdigest(),
                     "size_bytes": len(data),
@@ -563,24 +563,14 @@ _CANONICAL_PROFILE = "nirs4all.n4a.container.v1"
 _CANONICAL_BYTES = b"sealed-by-core-stub"
 
 
-class _FakeCanonicalResult:
-    """Stands in for ``nirs4all.api.native_n4a.CanonicalN4aRunResult``."""
-
-    def __init__(self, written: bytes = _CANONICAL_BYTES) -> None:
-        self._written = written
-
-    best_score = 0.1
-    best_rmse = 0.1
-    num_predictions = 1
-    best = {"model_name": "pls", "task_type": "regression", "metric": "rmse"}
-
-    @property
-    def native_archive_reference(self):
-        return {"container_id": "container:stub", "archive_sha256": hashlib.sha256(_CANONICAL_BYTES).hexdigest()}
-
-    @property
-    def canonical_view(self):
-        return {
+def _sealed(written=_CANONICAL_BYTES):
+    return {
+        "archive_bytes": written,
+        "view": {
+            "training": {"outcome": {
+                "execution_bundle": {"selections": {"rmse": {"metric_name": "rmse", "selected_score": 0.1, "evaluation_scope": "oof"}}},
+                "outputs": [{}],
+            }},
             "manifest": {
                 "schema": _CANONICAL_PROFILE,
                 "container_id": "container:stub",
@@ -594,13 +584,8 @@ class _FakeCanonicalResult:
                 "container_sha256": hashlib.sha256(_CANONICAL_BYTES).hexdigest(),
                 "byte_length": len(_CANONICAL_BYTES),
             },
-        }
-
-    def export(self, path):
-        Path(path).write_bytes(self._written)
-
-    def close(self) -> None:
-        pass
+        },
+    }
 
 
 def _run_runner(tmp_path, monkeypatch, *, params, outputs, result, handoff=None):
@@ -615,22 +600,23 @@ def _run_runner(tmp_path, monkeypatch, *, params, outputs, result, handoff=None)
         calls.append(kwargs)
         return result
 
-    native_module = types.ModuleType("nirs4all.api.native_n4a")
-    native_module.CANONICAL_N4A_NATIVE_PROFILE = _CANONICAL_PROFILE
-    native_module.CanonicalN4aRunResult = _FakeCanonicalResult
-    root = types.ModuleType("nirs4all")
-    root.__version__ = "9.9.9"
-    root.run = fake_run
-    for name, module in {"nirs4all": root, "nirs4all.api": types.ModuleType("nirs4all.api"), "nirs4all.api.native_n4a": native_module}.items():
-        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setitem(sys.modules, "nirs4all", types.SimpleNamespace(__version__="9.9.9", run=fake_run))
+    monkeypatch.setitem(sys.modules, "nirs4all_core", types.SimpleNamespace(produce_n4a_native=fake_run))
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text("{}")
+    record = tmp_path / "record.json"
+    record.write_bytes(b"record")
+    if "native_profile" in params:
+        params["methods_library_path"] = str(tmp_path / "stub.so")
+        (tmp_path / "stub.so").write_bytes(b"methods")
     if handoff is not None:
         monkeypatch.setattr(runner, "_robustness_handoff_from_spec", lambda spec: handoff)
     task_file = tmp_path / "task.json"
     task_file.write_text(
         json.dumps(
             {
-                "pipeline": {"mode": "path", "path": "/p/recipe.json"},
-                "dataset": {"mode": "path", "path": "/d/record.json"},
+                "pipeline": {"mode": "path", "path": str(recipe)},
+                "dataset": {"mode": "path", "path": str(record)},
                 "params": params,
                 "outputs": outputs,
             }
@@ -657,12 +643,13 @@ _CANONICAL_PARAMS = {"engine": "native", "native_profile": _CANONICAL_PROFILE, "
 
 def test_runner_canonical_delivery_binds_sealed_bytes_and_owner_identities(tmp_path, monkeypatch):
     code, report, calls = _run_runner(
-        tmp_path, monkeypatch, params=dict(_CANONICAL_PARAMS), outputs={"export_best_model": True}, result=_FakeCanonicalResult()
+        tmp_path, monkeypatch, params=dict(_CANONICAL_PARAMS), outputs={"export_best_model": True}, result=_sealed()
     )
     assert code == 0, report
     # Canonical profile persists nothing in a workspace, so none is forwarded; the other options pass untouched.
     assert "workspace_path" not in calls[0]
-    assert calls[0]["engine"] == "native" and calls[0]["native_profile"] == _CANONICAL_PROFILE
+    assert calls[0]["record"] == b"record" and calls[0]["recipe_json"] == "{}"
+    assert report["metrics"]["best_rmse"] == 0.1
     assert calls[0]["source_id"] == "source:stub"
     delivery = report["delivery"]
     assert delivery == {
@@ -685,7 +672,7 @@ def test_runner_canonical_refuses_bytes_that_differ_from_the_sealed_container(tm
         monkeypatch,
         params=dict(_CANONICAL_PARAMS),
         outputs={"export_best_model": True},
-        result=_FakeCanonicalResult(written=b"another container"),
+        result=_sealed(written=b"another container"),
     )
     assert code == 1 and report["retriable"] is False
     assert report["delivery"]["status"] == "incomplete"
@@ -698,7 +685,7 @@ def test_runner_canonical_refuses_workspace_dependent_outputs_before_running(tmp
         monkeypatch,
         params=dict(_CANONICAL_PARAMS),
         outputs={"export_best_model": True, "keep_task_workspace": unsupported == "keep_task_workspace"},
-        result=_FakeCanonicalResult(),
+        result=_sealed(),
         handoff={"requested": True} if unsupported == "robustness_handoff" else None,
     )
     assert code == 1 and report["retriable"] is False
@@ -712,7 +699,7 @@ def test_runner_canonical_refuses_explicit_workspace_path_before_any_fit(tmp_pat
         monkeypatch,
         params={**_CANONICAL_PARAMS, "workspace_path": str(tmp_path / "user-workspace")},
         outputs={"export_best_model": True},
-        result=_FakeCanonicalResult(),
+        result=_sealed(),
     )
     assert code == 1 and report["retriable"] is False
     assert "workspace_path" in report["error"]
@@ -727,7 +714,7 @@ def test_runner_canonical_refuses_explicit_parallelism_before_any_fit(tmp_path, 
         monkeypatch,
         params={**_CANONICAL_PARAMS, option: 4},
         outputs={"export_best_model": True},
-        result=_FakeCanonicalResult(),
+        result=_sealed(),
     )
     assert code == 1 and report["retriable"] is False
     assert "n_jobs" in report["error"]
@@ -735,7 +722,7 @@ def test_runner_canonical_refuses_explicit_parallelism_before_any_fit(tmp_path, 
 
     # The neutral default (inner_n_jobs=1, no n_jobs) stays accepted, and the legacy route still drops nothing it never did.
     code, _, calls = _run_runner(
-        tmp_path, monkeypatch, params={**_CANONICAL_PARAMS, "inner_n_jobs": 1}, outputs={"export_best_model": True}, result=_FakeCanonicalResult()
+        tmp_path, monkeypatch, params={**_CANONICAL_PARAMS, "inner_n_jobs": 1}, outputs={"export_best_model": True}, result=_sealed()
     )
     assert code == 0 and "n_jobs" not in calls[0]
 
@@ -746,10 +733,10 @@ def test_runner_non_canonical_results_can_never_claim_canonical_core(tmp_path, m
     monkeypatch.setattr(
         runner,
         "_verify_owner_model",
-        lambda path, version: {"status": "exported", "profile": "nirs4all-python-n4a-1.0", "canonical_core": False},
+        lambda path, version, view: {"status": "exported", "profile": "nirs4all.n4a.container.v1", "canonical_core": False},
     )
 
-    class V2Result:  # plain result object, as the interim native V2 lane returns
+    class Result:
         num_predictions = 1
         best = {}
         best_score = best_rmse = 0.2
@@ -759,24 +746,13 @@ def test_runner_non_canonical_results_can_never_claim_canonical_core(tmp_path, m
 
     # Default job: workspace semantics unchanged, owner bundle verification, canonical_core stays False.
     code, report, calls = _run_runner(
-        tmp_path, monkeypatch, params={"random_state": 1}, outputs={"export_best_model": True}, result=V2Result()
+        tmp_path, monkeypatch, params={"random_state": 1}, outputs={"export_best_model": True}, result=Result()
     )
     assert code == 0 and report["delivery"]["canonical_core"] is False
     assert calls[0]["workspace_path"] == str(tmp_path / "ws")
 
-    # Interim PLS native profile (not canonical): same bundle verification path, never canonical_core=True.
     code, report, calls = _run_runner(
-        tmp_path,
-        monkeypatch,
-        params={"engine": "native", "native_profile": "n4m.pls_role_pipeline.v1"},
-        outputs={"export_best_model": True},
-        result=V2Result(),
+        tmp_path, monkeypatch, params={**_CANONICAL_PARAMS, "native_profile": "unknown"}, outputs={}, result=Result()
     )
-    assert code == 0 and report["delivery"]["canonical_core"] is False
-    assert calls[0]["workspace_path"] == str(tmp_path / "ws")
-
-    # The canonical profile cannot be satisfied by a non-canonical result object.
-    code, report, _ = _run_runner(
-        tmp_path, monkeypatch, params=dict(_CANONICAL_PARAMS), outputs={"export_best_model": True}, result=V2Result()
-    )
-    assert code == 1 and report["retriable"] is False and "non-canonical" in report["error"]
+    assert code == 1 and report["retriable"] is False
+    assert calls == []

@@ -261,11 +261,11 @@ def main(*, evidence: Path | None = None):
                 # Qualification exports are evidence, never regenerated product fixtures.
                 provenance = {
                     "profile": result.delivery.profile,
-                    "bundle_format_version": result.delivery.bundle_format_version,
+                    "container_id": result.delivery.container_id,
                     "owner_version": result.delivery.owner_version,
                     "sha256": result.delivery.sha256,
                     "size_bytes": len(first),
-                    "producer": "current sibling nirs4all.run then run_result.export; validated via owner load_bundle",
+                    "producer": "current sibling nirs4all.run then run_result.export; validated via inspect_n4a",
                     "dataset": "public nirs4all-data GRAPEVINE_LeafTraits PSI_spxyG70_30_byCultivar_MicroNIR_NeoSpectra",
                     "pipeline": "examples/pipelines/pls.yaml",
                     "random_state": 42,

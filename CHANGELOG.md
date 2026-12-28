@@ -7,11 +7,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
-- Robustness evidence is delivered again on workers with nirs4all 1.11. The task
-  succeeded, but its trace said `publication_error` and the workspace was not
-  uploaded. A task that asks for the evidence now runs with `retain_inputs=True`,
-  so its workspace holds a copy of the spectra. Workers with nirs4all 1.10.0
-  behave as before.
+- Workers export and verify Core containers with nirs4all 1.11. Handoff traces list missing spectra because the SDK no longer saves replay inputs.
 
 ## [0.1.5] — 2026-10-07
 

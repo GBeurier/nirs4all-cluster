@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 from auth_support import TestClient, create_app
-from test_worker import _install_fake_numpy, _MiniArray, _native_payload
+from test_worker import _native_payload
 
 from nirs4all_cluster.runners import nirs4all_run as runner
 from nirs4all_cluster.schemas import NativeExperimentLaunchPayload, TaskPayload
@@ -67,39 +67,9 @@ def test_nullable_extensions_and_canonical_dump_roundtrip():
     assert first.model_dump()["extension"] == {"untouched": None}
 
 
-@pytest.mark.parametrize(
-    "arrays,expected",
-    [
-        ({"y_true": [3, 1, 2], "sample_metadata": {"row_id": ["c", "a", "b"]}}, [[30, 31], [10, 11], [20, 21]]),
-        ({"y_true": [1, 1, 3], "sample_metadata": {"row_id": ["a", "a", "c"]}}, None),
-        ({"y_true": [1, 3], "y_pred": [1]}, None),
-        ({"y_true": [1, 3], "sample_indices": [0]}, None),
-        ({"y_true": [1, 2, 3], "sample_indices": [99, 98, 97]}, None),
-        ({"y_true": [1, 3], "sample_indices": [0, 0]}, None),
-        ({"y_true": [1, 3], "sample_metadata": {"row_id": ["missing", "a"]}}, None),
-        ({"y_true": [1, 3], "sample_metadata": {"row_id": ["a"]}}, None),
-        ({"y_true": [1, 3], "sample_metadata": {"row_id": ["c", "a"], "row_ids": ["a", "c"]}}, None),
-        ({"y_true": [1, 3], "sample_indices": [0, 2], "weights": [0.2, 0.3, 0.5]}, [[10, 11], [30, 31]]),
-    ],
-)
-def test_alignment_checks_explicit_identity_and_all_prediction_row_counts(monkeypatch, arrays, expected):
-    _install_fake_numpy(monkeypatch)
-    selected = runner._select_prediction_X(
-        _MiniArray([[10, 11], [20, 21], [30, 31]]), arrays, dataset_metadata={"row_id": ["a", "b", "c"]}
-    )
-    assert (selected.tolist() if selected is not None else None) == expected
-
-
-def test_partial_outcomes_do_not_claim_global_requested_predictor_or_X():
+def test_missing_inputs_do_not_claim_global_requested_predictor_or_X():
     handoff = _native_payload()["manifest"]["robustnessEvidencePublicationHandoff"]
-    summary = {
-        "status": "partial",
-        "prediction_outcomes": [
-            {"prediction_id": "good", "missing": []},
-            {"prediction_id": "bad", "missing": ["X", "predictor_bundle"]},
-        ],
-    }
-    trace = runner._robustness_handoff_trace(handoff, {"model": "/exists.n4a"}, summary)
+    trace = runner._robustness_handoff_trace(handoff)
     assert trace["status"] == "received_needs_array_publication"
     assert set(trace["missing"]) == set(handoff["publishedFields"])
     assert trace["published"] == {}
@@ -172,92 +142,3 @@ def test_failed_evidence_workspace_upload_prevents_success_report(tmp_path, monk
     with pytest.raises(RuntimeError, match="not delivered"):
         agent._report_success(task, execution, None)
     agent._http.close()
-
-
-def test_identical_feature_values_cannot_hide_conflicting_row_identity(monkeypatch):
-    _install_fake_numpy(monkeypatch)
-    assert (
-        runner._select_prediction_X(
-            _MiniArray([[1, 2], [1, 2]]),
-            {"y_true": [10, 20], "sample_indices": [0, 1], "sample_metadata": {"row_id": ["b", "a"]}},
-            dataset_metadata={"row_id": ["a", "b"]},
-        )
-        is None
-    )
-
-
-@pytest.mark.parametrize("indices", [[0.9, 1.9], [True, False], [[0], [1]]])
-def test_indices_are_one_dimensional_integer_positions(monkeypatch, indices):
-    _install_fake_numpy(monkeypatch)
-    assert (
-        runner._select_prediction_X(_MiniArray([[1, 2], [3, 4]]), {"y_true": [1, 2], "sample_indices": indices}) is None
-    )
-
-
-@pytest.mark.parametrize("fail_save", [False, True])
-def test_array_upsert_preserves_all_existing_evidence_and_reports_commit_failure(tmp_path, monkeypatch, fail_save):
-    import sys
-
-    _install_fake_numpy(monkeypatch)
-
-    class Dataset:
-        def x(self, *a, **kw):
-            return _MiniArray([[10, 11], [20, 21], [30, 31]])
-
-    monkeypatch.setattr(runner, "_load_replay_dataset_from_spec", lambda _: Dataset())
-    existing = {
-        "y_true": [1, 3],
-        "y_pred": [1.1, 2.9],
-        "sample_indices": [0, 2],
-        "spectra": [[100, 101], [300, 301]],
-        "weights": [0.2, 0.3, 0.5],
-        "sample_metadata": {},
-        "result_metadata": {"previous": "retained"},
-    }
-    saved = []
-
-    class Store:
-        def __init__(self, path):
-            self.array_store = self
-
-        def query_predictions(self):
-            return types.SimpleNamespace(
-                iter_rows=lambda **kw: iter([{"prediction_id": "a", "dataset_name": "d", "fold_id": "final"}])
-            )
-
-        def load_single(self, *a, **kw):
-            return dict(existing)
-
-        def save_batch(self, records):
-            if fail_save:
-                raise OSError("atomic publication refused")
-            saved.extend(records)
-
-        def close(self):
-            pass
-
-    for name in [
-        "nirs4all",
-        "nirs4all.pipeline",
-        "nirs4all.pipeline.storage",
-        "nirs4all.pipeline.storage.workspace_store",
-    ]:
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    sys.modules["nirs4all.pipeline.storage.workspace_store"].WorkspaceStore = Store
-    summary = runner._publish_robustness_evidence_to_workspace(
-        workspace_path=tmp_path, dataset_spec={}, model_path=None
-    )
-    if fail_save:
-        assert summary["published_prediction_count"] == 0
-        trace = runner._robustness_handoff_trace(
-            _native_payload()["manifest"]["robustnessEvidencePublicationHandoff"], {}, summary
-        )
-        assert trace["published"] == {}
-        assert len(trace["missing"]) == 3
-    else:
-        assert summary["published_prediction_count"] == 1
-        for field in existing:
-            if field != "result_metadata":
-                assert saved[0][field] == existing[field]
-        assert saved[0]["result_metadata"]["previous"] == "retained"
-        assert summary["prediction_outcomes"][0]["missing"] == ["predictor_bundle"]

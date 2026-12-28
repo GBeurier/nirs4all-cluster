@@ -6,13 +6,12 @@ spectra**, not an external/public dataset. The generator is
 eight features, synthetic latent signals plus seeded noise, no acquired samples.
 The generated input values are dedicated to CC0-1.0; the archive is distributed
 under this project's CeCILL-2.1 OR AGPL-3.0-or-later terms. The JSON sidecar records
-rights, generator/input/pipeline hashes, owner version, format version and archive
+rights, generator/input/pipeline hashes, owner version, container ID and archive
 SHA256/size. Any retained row-level model scores therefore describe synthetic rows.
 
 Training, genuine `RunResult.export`, and archive/model loading run through the
 existing `nirs4all_cluster.runners.nirs4all_run` owner boundary. This is the
-`nirs4all-python-n4a-1.0` profile, **canonical_core=false**. Canonical Core migration
-remains open pending upstream qualification. No science/parser is reimplemented
+`nirs4all.n4a.container.v1` profile with Python operators, **canonical_core=false**. No science/parser is reimplemented
 in the server, clients, worker or generator.
 
 The static bytes support deterministic transport/idempotency tests. Ordinary

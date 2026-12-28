@@ -42,10 +42,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Installed on a worker host on TOP of a real nirs4all environment. We do not
-# pin nirs4all here: the prototype is meant to run against the sibling editable
-# checkout, and the design forbids dynamic dependency provisioning on workers.
-worker = []
+# Provisioned on the worker host, never installed by the server.
+worker = ["nirs4all>=1.11,<1.12"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",

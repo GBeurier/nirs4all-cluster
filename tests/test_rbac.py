@@ -386,7 +386,7 @@ def test_pinned_owner_fixture_transport_provenance_and_idempotency(services):
         assert up[0] == up[1]
         delivery = {
             k: provenance[k]
-            for k in ["profile", "bundle_format_version", "owner_version", "sha256", "size_bytes", "canonical_core"]
+            for k in ["profile", "container_id", "owner_version", "sha256", "size_bytes", "canonical_core"]
         }
         delivery["status"] = "exported"
         result = {
