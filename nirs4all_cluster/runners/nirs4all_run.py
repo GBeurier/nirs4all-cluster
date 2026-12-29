@@ -139,7 +139,7 @@ def _robustness_handoff_from_spec(spec: dict[str, Any]) -> dict[str, Any] | None
         "robustnessEvidencePublicationHandoff",
         "robustness_evidence_publication_handoff",
     )
-    return handoff if isinstance(handoff, dict) else None
+    return handoff if isinstance(handoff, dict) and handoff.get("requested", True) else None
 
 
 def _robustness_handoff_trace(handoff: dict[str, Any]) -> dict[str, Any]:
@@ -281,8 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         params = dict(spec.get("params") or {})
         canonical = "native_profile" in params
         outputs = spec.get("outputs") or {}
-        handoff_requested = robustness_handoff is not None and robustness_handoff.get("requested", True)
-        if canonical and (outputs.get("keep_task_workspace") or handoff_requested):
+        if canonical and (outputs.get("keep_task_workspace") or robustness_handoff is not None):
             # The canonical Core profile writes no workspace, so the runner's default
             # isolated-task-workspace semantics cannot be honored: refuse, never drop.
             raise ModelExportError(
@@ -326,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
                 if canonical:
                     model_path.write_bytes(archive["archive_bytes"])
                 else:
+                    assert run_result is not None
                     run_result.export(str(model_path))
                 summary["delivery"] = _verify_owner_model(model_path, nirs4all.__version__, view)
                 summary["produced"]["model"] = str(model_path)
@@ -333,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ModelExportError(f"requested owner export failed: {type(exc).__name__}: {exc}") from exc
         else:
             summary["delivery"] = {"status": "not_requested", "canonical_core": False}
-        if handoff_requested:
+        if robustness_handoff is not None:
             summary["extra"]["robustness_evidence_publication_trace"] = _robustness_handoff_trace(robustness_handoff)
 
         result_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
