@@ -4,12 +4,18 @@ All notable changes to `nirs4all-cluster` are documented here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] — 2026-12-30
+
+### Changed
+- Workers require nirs4all `>=1.11,<1.12` to run SDK jobs. Install the
+  `worker` extra on worker hosts. The server still runs without the SDK.
+- Workers export and verify Core containers. For robustness handoffs, the
+  SDK no longer retains row-aligned spectra. The trace now reports
+  `retained_inputs_unavailable` for the missing fields.
 
 ### Fixed
-- Workers export and verify Core containers with nirs4all 1.11. Handoff traces list missing spectra because the SDK no longer saves replay inputs.
-- The example job asks for nirs4all `>=1.11,<1.12`. It asked for 0.9, which no worker
-  has now, so the job waited without end.
+- The shared-path job example requests the supported SDK series so a
+  worker running nirs4all 1.11 can accept it.
 
 ## [0.1.5] — 2026-10-07
 
